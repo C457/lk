@@ -537,72 +537,6 @@ void generate_atags(unsigned *ptr, const char *cmdline,
 	ptr = atag_end(ptr);
 }
 
-static unsigned char crc_check_buf[2048]; //Equal to max-supported pagesize
-int recovery_crc_check(unsigned long long ptn)
-{
-	int recovery_page_cnt;
-	int sum;
-	int *temp_int;
-	int page_size;
-
-	int err;
-	int cnt;
-	int pcnt;
-	int check_zero = 0;
-
-	struct boot_img_hdr *hdr = (void*)crc_check_buf;
-	memset(crc_check_buf, 0x00, 2048);
-
-	dprintf(INFO, "recovery_crc_check() start ptn [%d]\n", ptn);
-
-	err = tcc_read(ptn,(unsigned int*)crc_check_buf, sizeof(boot_img_hdr));
-	/*dprintf(INFO,"recovery_crc_check() buff check [%02X] [%02X] [%02X] [%02X] [%02X] [%02X]\n",
-	        buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);*/
-	recovery_page_cnt = ((hdr->kernel_size + hdr->page_size - 1) / hdr->page_size) +
-						((hdr->ramdisk_size + hdr->page_size - 1) / hdr->page_size) +
-						((hdr->second_size + hdr->page_size - 1) / hdr->page_size) + 1;
-	page_size = hdr->page_size;
-	dprintf(INFO, "recovery_crc_check() recovery_page_cnt [%d]\n", recovery_page_cnt);
-
-	if(0 > recovery_page_cnt) {
-		dprintf(INFO, "recovery_crc_check() invalid image header\n");
-		return -1;
-	}
-	else {
-		dprintf(INFO, "recovery_crc_check() pass header check\n");
-	}
-
-	sum = 0;
-
-	dprintf(INFO, "page_size=%d, page_cnt=%d\n", page_size, recovery_page_cnt);
-	for(cnt = 0; cnt < recovery_page_cnt; ++cnt) {
-		memset(crc_check_buf, 0, page_size);
-		//dprintf(INFO,"recovery_crc_check() offset [%d]\n", cnt * page_size);
-		err = tcc_read(ptn + (cnt * page_size), (unsigned int*)crc_check_buf, page_size);
-
-		for(pcnt = 0; pcnt < (page_size / 4); ++pcnt) {
-			temp_int = (int*)(crc_check_buf + (pcnt * 4));
-
-			// check recovery partition empty
-			if(*temp_int != 0)
-				check_zero = 1;
-
-			sum += *temp_int;
-			//dprintf(INFO, "pcnt[%d] sum [%d] sum [0x%08x]\n", pcnt, sum, sum);
-		}
-	}
-
-	dprintf(INFO, "recovery_crc_check() sum [%d] sum [0x%08x] check_zero [%d]\n", sum, sum, check_zero);
-
-	if(sum != 0)
-		return -1;
-
-	if(!check_zero)
-		return -1;
-
-	return 0;
-}
-
 typedef void entry_func_ptr(unsigned, unsigned, unsigned*);
 void boot_linux(void *kernel, unsigned *tags,
 				const char *cmdline, unsigned machtype,
@@ -710,6 +644,30 @@ unified_boot:
 
 }
 
+static unsigned long long read_recovery_header(void *header,
+					       const char *magic, size_t magic_size)
+{
+	static char *const partitions[] = {"recovery", "recovery_mirror"};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(partitions); i++) {
+		unsigned long first_lba, sectors;
+		unsigned long long ptn;
+
+		if (!get_partition_info(partitions[i], &first_lba, &sectors) &&
+		    first_lba && (unsigned long long)sectors * BLOCK_SIZE >= page_size) {
+			ptn = (unsigned long long)first_lba * BLOCK_SIZE;
+			if (!tcc_read(ptn, header, page_size) &&
+			    !memcmp(header, magic, magic_size))
+				return ptn;
+		}
+
+		dprintf(INFO, "Cannot read a valid header from %s\n", partitions[i]);
+	}
+
+	return 0;
+}
+
 int boot_linux_secure(struct boot_img_hdr *hdr)
 {
 
@@ -725,7 +683,6 @@ int boot_linux_secure(struct boot_img_hdr *hdr)
 	unsigned kernel_actual;
 	unsigned ramdisk_actual;
 	unsigned second_actual = 0;
-	int      err = 0;
 
 	if (!boot_into_recovery) {
 
@@ -740,42 +697,16 @@ int boot_linux_secure(struct boot_img_hdr *hdr)
 			keys_event_waiting();
 			return -1;
 		}
-	}
-	else {
-		index = partition_get_index("recovery");
-		ptn = partition_get_offset(index);
-		if(ptn == 0) {
-			fbprintf(CRITICAL, "ERROR: No recovery partition found\n");
+	} else {
+		ptn = read_recovery_header(shdr, SBOOT_MAGIC, SBOOT_MAGIC_SIZE);
+		if (!ptn) {
+			fbprintf(CRITICAL, "ERROR: Cannot read a valid recovery image header\n");
 			keys_event_waiting();
 			return -1;
 		}
-		err = recovery_crc_check(ptn);
-		if(err < 0) {
-			dprintf(INFO, "boot_linux_secure() original ptn(%lld)\n", ptn);
-			dprintf(INFO, "boot_linux_secure() recovery crc check error!(1st)\n");
-			dprintf(INFO, "try to boot boot_linux_secure() recovery_mirror partition !!!!!!!\n");
-
-			index = partition_get_index("recovery_mirror");
-			ptn = partition_get_offset(index);
-			if(ptn == 0) {
-				fbprintf(CRITICAL, "ERROR: No recovery_mirror partition found\n");
-				keys_event_waiting();
-				return -1;
-			}
-			err = recovery_crc_check(ptn);
-			if(err < 0) {
-				dprintf(INFO, "boot_linux_secure() original ptn(%lld)\n", ptn);
-				dprintf(INFO, "boot_linux_secure() recovery crc check error!(2nd)\n");
-				dprintf(INFO, "Recovery Update failed\n", ptn);
-				dprintf(INFO, "Please contact Customer Care\n");
-
-				// infinity loop!!!!
-				while(1);
-			}
-		}
 	}
 
-	if (tcc_read(ptn + offset, (unsigned int *)shdr, page_size)) {
+	if (!boot_into_recovery && tcc_read(ptn + offset, (unsigned int *)shdr, page_size)) {
 		fbprintf(CRITICAL, "ERROR: Cannot read boot image header\n");
 		keys_event_waiting();
 		return -1;
@@ -908,7 +839,6 @@ int boot_linux_none_secure(struct boot_img_hdr *hdr)
 	unsigned kernel_actual;
 	unsigned ramdisk_actual;
 	unsigned second_actual = 0;
-	int      err = 0;
 
 #if (_JTAG_BOOT)
 	update_ker_tags_rdisk_addr(hdr, 1);
@@ -934,52 +864,16 @@ int boot_linux_none_secure(struct boot_img_hdr *hdr)
 			keys_event_waiting();
 			return -1;
 		}
-	}
-	else {
-
-		//2021.04.19 Enhancement of power handling when SW updating is in progress
-#if 0
-		if(boot_into_active_partition == 0) {
-			index = partition_get_index("recovery");
-		}
-		else {
-			index = partition_get_index("recovery_mirror");
-		}
-#endif
-		index = partition_get_index("recovery");
-		ptn = partition_get_offset(index);
-		if(ptn == 0) {
-			fbprintf(CRITICAL, "ERROR: No recovery partition found\n");
+	} else {
+		ptn = read_recovery_header(buf, BOOT_MAGIC, BOOT_MAGIC_SIZE);
+		if (!ptn) {
+			fbprintf(CRITICAL, "ERROR: Cannot read a valid recovery image header\n");
 			keys_event_waiting();
 			return -1;
 		}
-		err = recovery_crc_check(ptn);
-		if(err < 0) {
-			dprintf(INFO, "boot_linux_from_storage() original ptn(%lld)\n", ptn);
-			dprintf(INFO, "boot_linux_from_storage() recovery crc check error!(1st)\n");
-			dprintf(INFO, "try to boot boot_linux_from_storage() recovery_mirror partition !!!!!!!\n");
-
-			index = partition_get_index("recovery_mirror");
-			ptn = partition_get_offset(index);
-			if(ptn == 0) {
-				fbprintf(CRITICAL, "ERROR: No recovery_mirror partition found\n");
-				keys_event_waiting();
-				return -1;
-			}
-			err = recovery_crc_check(ptn);
-			if(err < 0) {
-				dprintf(INFO, "boot_linux_from_storage() original ptn(%lld)\n", ptn);
-				dprintf(INFO, "boot_linux_from_storage() recovery crc check error!(2nd)\n");
-				dprintf(INFO, "Recovery Update failed\n", ptn);
-				dprintf(INFO, "Please contact Customer Care\n");
-
-				// infinity loop!!!!
-				while(1);
-			}
-		}
 	}
 
-	if (tcc_read(ptn + offset, (unsigned int *) buf, page_size)) {
+	if (!boot_into_recovery && tcc_read(ptn + offset, (unsigned int *) buf, page_size)) {
 		fbprintf(CRITICAL, "ERROR: Cannot read boot image header\n");
 		keys_event_waiting();
 		return -1;
