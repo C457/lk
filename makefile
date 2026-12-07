@@ -107,12 +107,9 @@ include target/$(TARGET)/rules.mk
 include tools/makefile
 include platform/$(PLATFORM)/rules.mk
 
-ifeq ($(INCLUDE_LCD_HDMI_1920x720_12_3),true)
-UBOOT_ROM := u-boot/u-boot_1920x720.rom
-else
-UBOOT_ROM := u-boot/u-boot_1280x720.rom
+ifeq ($(UBOOT_RECOVERY_USE),1)
+include make/uboot.mk
 endif
-CFLAGS += -D__uboot_file_path__=\"$(UBOOT_ROM)\"
 
 include arch/$(ARCH)/rules.mk
 include platform/rules.mk
@@ -190,6 +187,7 @@ $(CONFIGHEADER): configheader
 	for d in `echo $(DEFINES_C)`; do \
 		echo "#define $$d" | sed "s/=/\ /g;s/-/_/g;s/\//_/g" >> $(CONFIGHEADER).tmp; \
 	done; \
+	$(if $(UBOOT_ROM),echo '#define __uboot_file_path__ "$(UBOOT_ROM)"' >> $(CONFIGHEADER).tmp;) \
 	echo \#endif >> $(CONFIGHEADER).tmp; \
 	if [ -f "$(CONFIGHEADER)" ]; then \
 		if cmp "$(CONFIGHEADER).tmp" "$(CONFIGHEADER)"; then \
