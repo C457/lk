@@ -211,7 +211,7 @@ int partition_get_index(const char* name);
 unsigned long long partition_get_offset(int index);
 unsigned long long partition_get_size(int index);
 void partition_dump();
-int get_partition_info(char *partition_name, unsigned long *addr, unsigned long *size);
+int get_partition_info(const char *partition_name, unsigned long *addr, unsigned long *size);
 
 int guid_format(const char* arg);
 

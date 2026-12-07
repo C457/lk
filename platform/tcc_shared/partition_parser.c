@@ -390,7 +390,7 @@ void partition_dump()
 	}
 }
 
-int get_partition_info(char *partition_name, unsigned long *addr, unsigned long *size)
+int get_partition_info(const char *partition_name, unsigned long *addr, unsigned long *size)
 {
 	unsigned int idx;
 

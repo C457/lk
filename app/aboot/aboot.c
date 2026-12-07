@@ -604,6 +604,18 @@ BUF_DMA_ALIGN(buf, 4096); //Equal to max-supported pagesize
 BUF_DMA_ALIGN(dt_buf, 4096);
 #endif
 
+static bool get_partition_bounds(const char *name, uint64_t *offset, uint64_t *size)
+{
+	unsigned long first_lba, sectors;
+
+	if (get_partition_info(name, &first_lba, &sectors) || !first_lba || !sectors)
+		return false;
+
+	*offset = (uint64_t)first_lba * BLOCK_SIZE;
+	*size = (uint64_t)sectors * BLOCK_SIZE;
+	return true;
+}
+
 int boot_linux_from_storage(void)
 {
 
@@ -1000,16 +1012,10 @@ BUF_DMA_ALIGN(info_buf, 4096);
 void write_device_info(device_info *dev)
 {
 	struct device_info *info = (void*) info_buf;
-	unsigned long long ptn = 0;
-	unsigned long long size;
-	int index = INVALID_PTN;
+	uint64_t ptn, size;
 
-	index = partition_get_index("aboot");
-	ptn = partition_get_offset(index);
-	if(ptn == 0)
+	if (!get_partition_bounds("aboot", &ptn, &size))
 		return;
-
-	size = partition_get_size(index);
 
 	memcpy(info, dev, sizeof(device_info));
 
@@ -1022,16 +1028,10 @@ void write_device_info(device_info *dev)
 void read_device_info(device_info *dev)
 {
 	struct device_info *info = (void*) info_buf;
-	unsigned long long ptn = 0;
-	unsigned long long size;
-	int index = INVALID_PTN;
+	uint64_t ptn, size;
 
-	index = partition_get_index("aboot");
-	ptn = partition_get_offset(index);
-	if(ptn == 0)
+	if (!get_partition_bounds("aboot", &ptn, &size))
 		return;
-
-	size = partition_get_size(index);
 
 	if(tcc_read((ptn + size - 512), (void *)info_buf, 512)) {
 		dprintf(CRITICAL, "ERROR: Cannot read device info\n");
@@ -1065,50 +1065,49 @@ void set_device_root()
 
 void cmd_boot(const char *arg, void *data, unsigned sz)
 {
-	unsigned kernel_actual;
-	unsigned ramdisk_actual;
 	struct boot_img_hdr hdr;
-	char *ptr = ((char*) data);
+	const unsigned char *image = data;
+	unsigned int image_page_size;
+	uint64_t image_page_mask, ramdisk_offset, image_size;
 
 	if (sz < sizeof(hdr)) {
-		fastboot_fail("invalid bootimage header");
+		fastboot_fail("invalid boot image header");
 		return;
 	}
 
-	memcpy(&hdr, data, sizeof(struct boot_img_hdr));
-
-	/* ensure commandline is terminated */
-	hdr.cmdline[BOOT_ARGS_SIZE - 1] = 0;
-
-	if (hdr.page_size && (hdr.page_size != page_size)) {
-		page_size = hdr.page_size;
-		page_mask = page_size - 1;
+	memcpy(&hdr, data, sizeof(hdr));
+	image_page_size = hdr.page_size;
+	if (memcmp(hdr.magic, BOOT_MAGIC, BOOT_MAGIC_SIZE) ||
+	    image_page_size < sizeof(hdr) || image_page_size > sizeof(buf) ||
+	    (image_page_size & (image_page_size - 1)) || !hdr.kernel_size) {
+		fastboot_fail("invalid boot image header");
+		return;
+	}
+	if (hdr.second_size) {
+		fastboot_fail("second-stage boot images are unsupported");
+		return;
 	}
 
-	kernel_actual = ROUND_TO_PAGE(hdr.kernel_size, page_mask);
-	ramdisk_actual = ROUND_TO_PAGE(hdr.ramdisk_size, page_mask);
+	image_page_mask = (uint64_t)image_page_size - 1;
+	ramdisk_offset = image_page_size +
+		ROUND_TO_PAGE((uint64_t)hdr.kernel_size, image_page_mask);
+	image_size = ramdisk_offset +
+		ROUND_TO_PAGE((uint64_t)hdr.ramdisk_size, image_page_mask);
+	if (image_size > sz) {
+		fastboot_fail("incomplete boot image");
+		return;
+	}
+	if (hdr.kernel_size > (RAMDISK_ADDR) - (KERNEL_ADDR) ||
+	    hdr.ramdisk_size > (DTB_ADDR) - (RAMDISK_ADDR)) {
+		fastboot_fail("boot image exceeds kernel or ramdisk memory");
+		return;
+	}
 
-	/*
-	 * Update the kernel/ramdisk/tags address if the boot image header
-	 * has default values, these default values come from mkbootimg when
-	 * the boot image is flashed using fastboot flash:raw
-	 */
+	hdr.cmdline[BOOT_ARGS_SIZE - 1] = 0;
 	update_ker_tags_rdisk_addr(&hdr, 1);
-
-	/* Get virtual addresses since the hdr saves physical addresses. */
 	hdr.kernel_addr = VA(hdr.kernel_addr);
 	hdr.ramdisk_addr = VA(hdr.ramdisk_addr);
 	hdr.tags_addr = VA(hdr.tags_addr);
-
-	/* sz should have atleast raw boot image */
-	if (page_size + kernel_actual + ramdisk_actual > sz) {
-		fastboot_fail("incomplete bootimage");
-		return;
-	}
-
-	/* Load ramdisk & kernel */
-	memmove((void*) hdr.ramdisk_addr, ptr + page_size + kernel_actual, hdr.ramdisk_size);
-	memmove((void*) hdr.kernel_addr, ptr + page_size, hdr.kernel_size);
 
 #if DEVICE_TREE
 	if (!load_device_tree(&hdr)) {
@@ -1117,224 +1116,185 @@ void cmd_boot(const char *arg, void *data, unsigned sz)
 	}
 #endif
 
+	memmove((void *)hdr.ramdisk_addr, image + ramdisk_offset, hdr.ramdisk_size);
+	memmove((void *)hdr.kernel_addr, image + image_page_size, hdr.kernel_size);
+
 	fastboot_okay("");
 	udc_stop();
 
-	boot_linux((void*) hdr.kernel_addr, (void*) hdr.tags_addr,
-			   (const char*) hdr.cmdline, board_machtype(),
-			   (void*) hdr.ramdisk_addr, hdr.ramdisk_size);
+	boot_linux((void *)hdr.kernel_addr, (void *)hdr.tags_addr,
+		   (const char *)hdr.cmdline, board_machtype(),
+		   (void *)hdr.ramdisk_addr, hdr.ramdisk_size);
 }
 
 void cmd_erase(const char *arg, void *data, unsigned sz)
 {
-	unsigned long long ptn = 0;
-	int index = INVALID_PTN;
+#if _EMMC_BOOT
+	uint64_t offset, size;
 
-	index = partition_get_index(arg);
-	ptn = partition_get_offset(index);
-
-	if(ptn == 0) {
-		fastboot_fail("Partition table doesn't exist\n");
+	if (!get_partition_bounds(arg, &offset, &size)) {
+		fastboot_fail("unknown or empty partition");
 		return;
 	}
 
-#if _EMMC_BOOT
-	//if(target_is_emmc_boot())
-	{
-		if (tcc_write("fastboot_erase", ptn, partition_get_size(index)>>9, NULL))
-		{
-			fastboot_fail("failed to erase partition");
-			return;
-		}
+	if (tcc_write("fastboot_erase", offset, size / BLOCK_SIZE, NULL)) {
+#else
+	if (flash_erase(arg)) {
+#endif
+		fastboot_fail("failed to erase partition");
+		return;
 	}
-	//else
-#else /* _EMMC_BOOT */
-	{
-		if(flash_erase(arg)) {
-			fastboot_fail("failed to erase partition");
-			return ;
-		}
-	}
-#endif /* _EMMC_BOOT */
-
 	fastboot_okay("");
 }
 
-
 void cmd_flash_img(const char *arg, void *data, unsigned sz)
 {
-	unsigned long long ptn = 0;
-	unsigned long long size = 0;
-	int index = INVALID_PTN;
+	uint64_t offset, size;
 
 	if (!strcmp(arg, "partition")) {
 		dprintf(INFO, "Attempt to write partition image.\n");
 #ifdef CONFIG_TCC_CODESONAR_BLOCKED
-		if (write_partition(sz, (unsigned char *) data))
+		if (write_partition(sz, data))
 #endif
 		{
 			fastboot_fail("failed to write partition");
 			return;
 		}
+		fastboot_okay("");
+		return;
 	}
-	else {
-		index = partition_get_index(arg);
-		ptn = partition_get_offset(index);
-		if(ptn == 0) {
-			fastboot_fail("partition table doesn't exist");
-			return;
-		}
 
-		if (!strcmp(arg, "boot") || !strcmp(arg, "recovery")) {
-			if (memcmp((void *)data, BOOT_MAGIC, BOOT_MAGIC_SIZE)) {
-				fastboot_fail("image is not a boot image");
-				return;
-			}
-		}
-
-		size = partition_get_size(index);
-		if (ROUND_TO_PAGE(sz, 511) > size) {
-			fastboot_fail("size too large");
-			return;
-		}
-		else if (!strcmp(arg, "bootloader")) {
-			if (tcc_write(arg, ptn , sz, (unsigned int *)data)) {
-				fastboot_fail("flash write failure");
-				return;
-			}
-		}
-		else if (tcc_write(NULL, ptn , sz, (unsigned int *)data)) {
-			fastboot_fail("flash write failure");
-			return;
-		}
+	if (!get_partition_bounds(arg, &offset, &size)) {
+		fastboot_fail("unknown or empty partition");
+		return;
+	}
+	if ((!strcmp(arg, "boot") || !strcmp(arg, "recovery")) &&
+	    (sz < BOOT_MAGIC_SIZE || memcmp(data, BOOT_MAGIC, BOOT_MAGIC_SIZE))) {
+		fastboot_fail("image is not a boot image");
+		return;
+	}
+	if (ROUND_TO_PAGE((uint64_t)sz, (uint64_t)BLOCK_SIZE - 1) > size) {
+		fastboot_fail("size too large");
+		return;
+	}
+	if (tcc_write(!strcmp(arg, "bootloader") ? "bootloader" : NULL, offset, sz, data)) {
+		fastboot_fail("flash write failure");
+		return;
 	}
 	fastboot_okay("");
-	return;
+}
+
+static const char *process_sparse_chunks(const sparse_header_t *hdr,
+					const unsigned char *data, unsigned int size,
+					uint64_t partition_offset, bool write)
+{
+	unsigned int offset = hdr->file_hdr_sz;
+	unsigned int blocks = 0;
+	unsigned int i;
+
+	for (i = 0; i < hdr->total_chunks; i++) {
+		chunk_header_t chunk;
+		uint64_t payload_size, write_offset;
+		const unsigned char *payload;
+
+		if (hdr->chunk_hdr_sz > size - offset)
+			return "truncated sparse chunk header";
+
+		memcpy(&chunk, data + offset, sizeof(chunk));
+		if (chunk.total_sz < hdr->chunk_hdr_sz || chunk.total_sz > size - offset ||
+		    chunk.chunk_sz > hdr->total_blks - blocks)
+			return "invalid sparse chunk size";
+
+		payload = data + offset + hdr->chunk_hdr_sz;
+		payload_size = chunk.total_sz - hdr->chunk_hdr_sz;
+		write_offset = partition_offset + (uint64_t)blocks * hdr->blk_sz;
+
+		switch (chunk.chunk_type) {
+		case CHUNK_TYPE_RAW:
+			if (payload_size != (uint64_t)chunk.chunk_sz * hdr->blk_sz)
+				return "invalid sparse raw chunk";
+			if (write && payload_size &&
+			    tcc_write(NULL, write_offset, payload_size, (void *)payload))
+				return "flash write failure";
+			break;
+		case CHUNK_TYPE_DONT_CARE:
+			if (payload_size)
+				return "invalid sparse skip chunk";
+			break;
+		case CHUNK_TYPE_CRC:
+			if (payload_size != sizeof(uint32_t) || chunk.chunk_sz)
+				return "invalid sparse CRC chunk";
+			break;
+		default:
+			return "unsupported sparse chunk type";
+		}
+
+		blocks += chunk.chunk_sz;
+		offset += chunk.total_sz;
+	}
+
+	if (blocks != hdr->total_blks || offset != size)
+		return "sparse image size mismatch";
+
+	return NULL;
 }
 
 void cmd_flash_sparse_img(const char *arg, void *data, unsigned sz)
 {
-	unsigned int chunk;
-	unsigned int chunk_data_sz;
-	sparse_header_t *sparse_header;
-	chunk_header_t *chunk_header;
-	uint32_t total_blocks = 0;
-	unsigned long long ptn = 0;
-	unsigned long long size = 0;
-	int index = INVALID_PTN;
+	sparse_header_t hdr;
+	uint64_t offset, size;
+	const char *error;
 
-	index = partition_get_index(arg);
-	ptn = partition_get_offset(index);
-	if(ptn == 0) {
-		fastboot_fail("partition table doesn't exist");
+	if (!get_partition_bounds(arg, &offset, &size)) {
+		fastboot_fail("unknown or empty partition");
 		return;
 	}
 
-	size = partition_get_size(index);
-	if (ROUND_TO_PAGE(sz, 511) > size) {
-		fastboot_fail("size too large");
+	if (sz < sizeof(hdr)) {
+		fastboot_fail("truncated sparse header");
 		return;
 	}
 
-	/* Read and skip over sparse image header */
-	sparse_header = (sparse_header_t *) data;
-	data += sparse_header->file_hdr_sz;
-	if(sparse_header->file_hdr_sz > sizeof(sparse_header_t)) {
-		/* Skip the remaining bytes in a header that is longer than
-		 * we expected.
-		 */
-		data += (sparse_header->file_hdr_sz - sizeof(sparse_header_t));
+	memcpy(&hdr, data, sizeof(hdr));
+	if (hdr.magic != SPARSE_HEADER_MAGIC || hdr.major_version != 1 ||
+	    hdr.file_hdr_sz < sizeof(hdr) || hdr.file_hdr_sz > sz ||
+	    hdr.chunk_hdr_sz < sizeof(chunk_header_t) ||
+	    !hdr.blk_sz || hdr.blk_sz % BLOCK_SIZE || !hdr.total_blks) {
+		fastboot_fail("invalid sparse header");
+		return;
+	}
+	if ((uint64_t)hdr.total_blks * hdr.blk_sz > size) {
+		fastboot_fail("expanded sparse image exceeds partition size");
+		return;
 	}
 
-	dprintf (SPEW, "=== Sparse Image Header ===\n");
-	dprintf (SPEW, "magic: 0x%x\n", sparse_header->magic);
-	dprintf (SPEW, "major_version: 0x%x\n", sparse_header->major_version);
-	dprintf (SPEW, "minor_version: 0x%x\n", sparse_header->minor_version);
-	dprintf (SPEW, "file_hdr_sz: %d\n", sparse_header->file_hdr_sz);
-	dprintf (SPEW, "chunk_hdr_sz: %d\n", sparse_header->chunk_hdr_sz);
-	dprintf (SPEW, "blk_sz: %d\n", sparse_header->blk_sz);
-	dprintf (SPEW, "total_blks: %d\n", sparse_header->total_blks);
-	dprintf (SPEW, "total_chunks: %d\n", sparse_header->total_chunks);
-
-	/* Start processing chunks */
-	for (chunk = 0; chunk < sparse_header->total_chunks; chunk++) {
-		/* Read and skip over chunk header */
-		chunk_header = (chunk_header_t *) data;
-		data += sizeof(chunk_header_t);
-
-		dprintf (SPEW, "=== Chunk Header ===\n");
-		dprintf (SPEW, "chunk_type: 0x%x\n", chunk_header->chunk_type);
-		dprintf (SPEW, "chunk_data_sz: 0x%x\n", chunk_header->chunk_sz);
-		dprintf (SPEW, "total_size: 0x%x\n", chunk_header->total_sz);
-
-		if(sparse_header->chunk_hdr_sz > sizeof(chunk_header_t)) {
-			/* Skip the remaining bytes in a header that is longer than
-			 * we expected.
-			 */
-			data += (sparse_header->chunk_hdr_sz - sizeof(chunk_header_t));
-		}
-
-		chunk_data_sz = sparse_header->blk_sz * chunk_header->chunk_sz;
-		switch (chunk_header->chunk_type) {
-			case CHUNK_TYPE_RAW:
-				if(chunk_header->total_sz != (sparse_header->chunk_hdr_sz +
-											  chunk_data_sz)) {
-					fastboot_fail("Bogus chunk size for chunk type Raw");
-					return;
-				}
-
-				if(tcc_write(NULL,
-							 ptn + ((uint64_t)total_blocks * sparse_header->blk_sz),
-							 chunk_data_sz,
-							 (unsigned int*)data)) {
-					fastboot_fail("flash write failure");
-					return;
-				}
-				total_blocks += chunk_header->chunk_sz;
-				data += chunk_data_sz;
-				break;
-
-			case CHUNK_TYPE_DONT_CARE:
-				total_blocks += chunk_header->chunk_sz;
-				break;
-
-			case CHUNK_TYPE_CRC:
-				if(chunk_header->total_sz != sparse_header->chunk_hdr_sz) {
-					fastboot_fail("Bogus chunk size for chunk type Dont Care");
-					return;
-				}
-				total_blocks += chunk_header->chunk_sz;
-				data += chunk_data_sz;
-				break;
-
-			default:
-				fastboot_fail("Unknown chunk type");
-				return;
-		}
+	/* Validate every chunk before modifying storage. */
+	error = process_sparse_chunks(&hdr, data, sz, offset, false);
+	if (!error)
+		error = process_sparse_chunks(&hdr, data, sz, offset, true);
+	if (error) {
+		fastboot_fail(error);
+		return;
 	}
-
-	dprintf(INFO, "Wrote %d blocks, expected to write %d blocks\n",
-			total_blocks, sparse_header->total_blks);
-
-	if(total_blocks != sparse_header->total_blks) {
-		fastboot_fail("sparse image write failure");
-	}
-
 	fastboot_okay("");
-	return;
 }
 
 void cmd_flash(const char *arg, void *data, unsigned sz)
 {
-	sparse_header_t *sparse_header;
-	sparse_header = (sparse_header_t*)data;
+	uint32_t magic;
 
-	if(sparse_header->magic != SPARSE_HEADER_MAGIC)
-		cmd_flash_img(arg, data, sz);
-	else
-		cmd_flash_sparse_img(arg, data, sz);
-
-	fastboot_okay("");
+	if (!sz) {
+		fastboot_fail("empty download");
+		return;
+	}
+	if (sz >= sizeof(magic)) {
+		memcpy(&magic, data, sizeof(magic));
+		if (magic == SPARSE_HEADER_MAGIC) {
+			cmd_flash_sparse_img(arg, data, sz);
+			return;
+		}
+	}
+	cmd_flash_img(arg, data, sz);
 }
 
 void cmd_continue(const char *arg, void *data, unsigned sz)
@@ -1355,7 +1315,7 @@ void cmd_reboot_bootloader(const char *arg, void *data, unsigned sz)
 {
 	dprintf(INFO, "rebooting the device\n");
 	fastboot_okay("");
-	reboot_device(0);
+	reboot_device(FASTBOOT_MODE);
 }
 
 void cmd_oem_unlock(const char *arg, void *data, unsigned sz)

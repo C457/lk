@@ -90,90 +90,54 @@ unsigned check_active_partition(void)
 
 unsigned check_reboot_mode(void)
 {
-	static bool sbSet=false;
-	unsigned int usts;
-	unsigned int mode;
-	int android_reboot=0;
+	static unsigned int mode;
+	struct recovery_message msg;
+	unsigned int reason;
 
-	if( false==sbSet)
-	{
-		struct recovery_message Msg;
+	/* Target initialization and aboot both query the same reboot reason. */
+	if (mode)
+		return mode;
 
-		if( get_recovery_message(&Msg) == 0 )
-		{
-			Msg.command[sizeof(Msg.command)-1]=0;
+	reason = readl(PMU_USSTATUS) & 0xf;
+	if (!get_recovery_message(&msg)) {
+		msg.command[sizeof(msg.command) - 1] = '\0';
 
-			if( 0==strcmp("boot-bootloader", Msg.command) )
-			{
-				writel(1, PMU_USSTATUS);
-				android_reboot=1;
-				memset(&Msg, 0, sizeof(Msg));
-				if( 0!=get_recovery_message(&Msg) ) // clear message.
-					dprintf(INFO, "[fail]emmc_set_recovery_msg\n");
-			}
-			else if( 0==strcmp("boot-recovery", Msg.command) )
-			{
-				writel(2, PMU_USSTATUS);
-				android_reboot=2;	// boot-recovery
-			}
-			else if( 0==strcmp("boot-force_normal", Msg.command) )
-			{
-				writel(3, PMU_USSTATUS);
-				android_reboot=3;	// boot-force_normal
-			}
-			else if( 0==strcmp("boot-panic", Msg.command) )
-			{
-				writel(4, PMU_USSTATUS);
-				android_reboot=4;	// panic
-			}
-			else if( 0==strcmp("boot-android", Msg.command) )
-			{
-				writel(0, PMU_USSTATUS);
-				android_reboot=5;	// android_reset  or reboot command
-			}
-			else
-			{
-				writel(0, PMU_USSTATUS);
-			}
-
+		if (!strcmp("boot-bootloader", msg.command)) {
+			reason = 1;
+			memset(msg.command, 0, sizeof(msg.command));
+			if (set_recovery_message(&msg))
+				dprintf(CRITICAL, "Cannot clear boot-bootloader request\n");
+		} else if (reason != 1) {
+			if (!strcmp("boot-recovery", msg.command))
+				reason = 2;
+			else if (!strcmp("boot-force_normal", msg.command))
+				reason = 3;
+			else if (!strcmp("boot-panic", msg.command))
+				reason = 4;
+			else if (!strcmp("boot-android", msg.command))
+				reason = 0;
 		}
-		else
-		{
-			dprintf(INFO, "[fail]emmc_get_recovery_msg\n");
-		}
-
-		sbSet=true;
 	}
-	/* XXX: convert reboot mode value because USTS register
-	 * hold only 8-bit value
-	 */
-	usts = readl(PMU_USSTATUS);
-	usts &= 0xF;
 
-	printf("usts(0x%08X)\n", usts);
-	switch (usts) {
+	switch (reason) {
 	case 1:
-		mode = 0x77665500;	/* fastboot mode */
+		mode = 0x77665500;	/* fastboot */
+		writel(0, PMU_USSTATUS);
 		break;
-
 	case 2:
-		mode = 0x77665502;	/* recovery mode */
+		mode = 0x77665502;	/* recovery */
 		break;
-
-//+[TCCQB] For QuickBoot Booting Option
 	case 3:
-		mode = 0x77665503;      /* force normal mode : skip quickboot */
+		mode = 0x77665503;	/* normal boot without QuickBoot */
 		break;
-//-[TCCQB]
 	case 4:
-		mode = 0x77665504;      /* panic : skip quickboot */
+		mode = 0x77665504;	/* panic without QuickBoot */
 		break;
 	default:
-		mode = 0x77665501;
+		mode = 0x77665501;	/* normal boot */
 		break;
 	}
-
-	dprintf(SPEW, "reboot mode = 0x%x, android_reboot=%d\n", mode, android_reboot);
+	dprintf(SPEW, "reboot mode = 0x%08x\n", mode);
 	return mode;
 }
 

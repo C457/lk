@@ -126,26 +126,33 @@ int panic_count_init(void)
 	return 0;
 }
 
+static unsigned long long recovery_message_offset(unsigned int size)
+{
+  unsigned long first_lba, sectors;
+
+  if (get_partition_info("misc", &first_lba, &sectors) || !first_lba ||
+      (unsigned long long)sectors * BLOCK_SIZE < size) {
+    dprintf(CRITICAL, "Missing or undersized misc partition\n");
+    return 0;
+  }
+
+  return (unsigned long long)first_lba * BLOCK_SIZE;
+}
+
 int set_recovery_message(struct recovery_message *out)
 {
-  char *ptn_name = "misc";
-  unsigned long long ptn = 0;
-  unsigned int size = ROUND_TO_PAGE(sizeof(*out),511);
+  unsigned int size = ROUND_TO_PAGE(sizeof(*out), BLOCK_SIZE - 1);
+  unsigned long long ptn = recovery_message_offset(size);
   unsigned char data[size];
-  unsigned int ptn_index;
 
-  ptn_index = partition_get_index(ptn_name);
-  ptn = partition_get_offset(ptn_index);
-  if(ptn == 0) {
-    dprintf(CRITICAL,"partition %s doesn't exist\n",ptn_name);
+  if (!ptn || tcc_read(ptn, data, size)) {
+    dprintf(CRITICAL, "Cannot read misc before updating recovery message\n");
     return -1;
   }
 
   memcpy(data, out, sizeof(*out));
-
-  if (tcc_write(ptn_name, ptn, size, (unsigned int*)data))
-  {
-    dprintf(CRITICAL,"write failure %s %d\n",ptn_name, sizeof(*out));
+  if (tcc_write("misc", ptn, size, data)) {
+    dprintf(CRITICAL, "Cannot write recovery message\n");
     return -1;
   }
   return 0;
@@ -153,28 +160,16 @@ int set_recovery_message(struct recovery_message *out)
 
 int get_recovery_message(struct recovery_message *in)
 {
-  char *ptn_name = "misc";
-  unsigned long long ptn = 0;
-  unsigned int size = ROUND_TO_PAGE(sizeof(*in),511);
+  unsigned int size = ROUND_TO_PAGE(sizeof(*in), BLOCK_SIZE - 1);
+  unsigned long long ptn = recovery_message_offset(size);
   unsigned char data[size];
 
-  unsigned int ptn_index;
-
-  ptn_index = partition_get_index(ptn_name);
-  ptn = partition_get_offset(ptn_index);
-  if(ptn <= 0) {
-    dprintf(CRITICAL,"partition %s doesn't exist\n",ptn_name);
-    return -1;
-  }
-
-  if (tcc_read(ptn, data, size))
-  {
-    dprintf(CRITICAL,"read failure %s %d\n",ptn_name, size);
+  if (!ptn || tcc_read(ptn, data, size)) {
+    dprintf(CRITICAL, "Cannot read recovery message\n");
     return -1;
   }
 
   memcpy(in, data, sizeof(*in));
-
   return 0;
 }
 
