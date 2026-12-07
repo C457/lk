@@ -965,6 +965,7 @@ int load_device_tree(struct boot_img_hdr *hdr)
 #if DEVICE_TREE
 	int index = INVALID_PTN;
 	unsigned long long ptn = 0;
+	unsigned int dt_size;
 
 	index = partition_get_index("dtb");
 	if(!index) {
@@ -977,12 +978,14 @@ int load_device_tree(struct boot_img_hdr *hdr)
 		dprintf(CRITICAL, "ERROR: Cannot read the Device Tree Table \n");
 		return 0;
 	}
-	if((fdt_magic(dt_buf) != FDT_MAGIC) && (fdt_version(dt_buf) > FDT_FIRST_SUPPORTED_VERSION)) {
+	dt_size = fdt_totalsize(dt_buf);
+	if (fdt_magic(dt_buf) != FDT_MAGIC || fdt_check_header(dt_buf) ||
+	    dt_size < sizeof(struct fdt_header) || dt_size > partition_get_size(index)) {
 		dprintf(CRITICAL, "ERROR: Cannot validate Device Tree Table\n");
 		return 0;
 	}
 
-	if(tcc_read(ptn, (void*)hdr->tags_addr, fdt_totalsize(dt_buf))) {
+	if(tcc_read(ptn, (void*)hdr->tags_addr, dt_size)) {
 		dprintf(CRITICAL, "ERROR: Cannot read device tree\n");
 		return 0;
 	}
@@ -1066,8 +1069,6 @@ void cmd_boot(const char *arg, void *data, unsigned sz)
 	unsigned ramdisk_actual;
 	struct boot_img_hdr hdr;
 	char *ptr = ((char*) data);
-	int ret = 0;
-	uint8_t dtb_copied = 0;
 
 	if (sz < sizeof(hdr)) {
 		fastboot_fail("invalid bootimage header");
@@ -1108,6 +1109,13 @@ void cmd_boot(const char *arg, void *data, unsigned sz)
 	/* Load ramdisk & kernel */
 	memmove((void*) hdr.ramdisk_addr, ptr + page_size + kernel_actual, hdr.ramdisk_size);
 	memmove((void*) hdr.kernel_addr, ptr + page_size, hdr.kernel_size);
+
+#if DEVICE_TREE
+	if (!load_device_tree(&hdr)) {
+		fastboot_fail("cannot load device tree from dtb partition");
+		return;
+	}
+#endif
 
 	fastboot_okay("");
 	udc_stop();
