@@ -374,7 +374,7 @@ static int make_header(char *romfile, char *infile1 ,char *infile2, char *outfil
 	header->target_address	= 0;
 #endif
 
-	DBG("[MAKE HEADER] - [BaseAddress : 0x%08X] [TargetAddress : 0x%08X]\n\t[INIT CODE - START : 0x%llX, SIZE : 0x%llX]\n\t[BOOTLOADER - START : 0x%llX, SIZE : 0x%llX]\n\t[BL1 - START : 0x%llX, SIZE : 0x%llX]\n"
+	DBG("[MAKE HEADER] - [BaseAddress : 0x%08X] [TargetAddress : 0x%08llX]\n\t[INIT CODE - START : 0x%llX, SIZE : 0x%llX]\n\t[BOOTLOADER - START : 0x%llX, SIZE : 0x%llX]\n\t[BL1 - START : 0x%llX, SIZE : 0x%llX]\n"
 			, header->base_address, header->target_address, header->dram_init_start, header->dram_init_size, header->bootloader_start, header->bootloader_size, header->nand_bl1_start, header->nand_bl1_size);
 
 	if(!fwrite(header, sizeof(char), 512, hfd)){
@@ -394,7 +394,7 @@ static int make_header(char *romfile, char *infile1 ,char *infile2, char *outfil
 	return 0;
 }
 
-main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
 #if defined(NAND_USED)
 	int nArgNum = 5;

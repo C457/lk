@@ -116,6 +116,7 @@ OBJS += \
 ifeq ($(UBOOT_RECOVERY_USE), 1)
 	DEFINES += CONFIG_UBOOT_RECOVERY_USE
 	OBJS += $(LOCAL_DIR)/uboot.o
+$(BUILDDIR)/$(LOCAL_DIR)/uboot.o: $(UBOOT_ROM)
 endif
 ifeq ($(CACHE_PL310_USE), 1)
 DEFINES += CONFIG_CACHE_PL310=1
@@ -124,11 +125,8 @@ endif
 
 # set the default toolchain to arm eabi and set a #define
 #TOOLCHAIN_PREFIX ?= arm-linux-androideabi-
-ifneq ($(TARGET_GCC_VERSION),4.7)
-TOOLCHAIN_PREFIX ?= ../../prebuilts/gcc/linux-x86/arm/arm-eabi-4.6/bin/arm-eabi-
-else
-TOOLCHAIN_PREFIX ?= ../../prebuilts/gcc/linux-x86/arm/arm-eabi-4.7/bin/arm-eabi-
-endif
+TARGET_GCC_VERSION ?= 4.8
+TOOLCHAIN_PREFIX ?= ../../prebuilts/gcc/linux-x86/arm/arm-eabi-$(TARGET_GCC_VERSION)/bin/arm-eabi-
 ifeq ($(TOOLCHAIN_PREFIX),arm-none-linux-gnueabi-)
 # XXX test for EABI better than this
 # eabi compilers dont need this

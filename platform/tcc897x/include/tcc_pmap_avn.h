@@ -54,7 +54,7 @@
 
 
 //***************************** DISPLAY ******************************/
-#if defined(CONFIG_LCD_HDMI1920X720)
+#if defined(HDMI_1920_720_12_3) && !defined(HDMI_960_1280)
 #define PRIMARY_FRAMEBUFFER_WIDTH			1920
 #define PRIMARY_FRAMEBUFFER_HEIGHT			720
 #if defined(CONFIG_HWCOMPOSER_OVER_1_1_FOR_MID)
@@ -73,7 +73,7 @@
 
 //Choose more bigger resolution between Primary and Secondary display device.
 //and Should sync with hardware/telechips/common/hwcomposer/tc_hwc_overlay.h
-#if defined(CONFIG_LCD_HDMI1920X720)
+#if defined(HDMI_1920_720_12_3) && !defined(HDMI_960_1280)
 #define PRIMARY_TARGET_WIDTH			1920
 #define PRIMARY_TARGET_HEIGHT			720
 #else
@@ -104,20 +104,15 @@
 #define SUPPORT_VIDEO_MAX_WIDTH		4096
 #define SUPPORT_VIDEO_MAX_HEIGHT	2160
 #else
-#if defined(CONFIG_LCD_HDMI1920X720)
-#define SUPPORT_VIDEO_MAX_WIDTH		1920	// 1280 / 1920 / 4096
-#define SUPPORT_VIDEO_MAX_HEIGHT	1088	// 720  / 1088 / 2160
-#else
 #define SUPPORT_VIDEO_MAX_WIDTH		1920	// 860 / 1280 / 1920 / 4096
 #define SUPPORT_VIDEO_MAX_HEIGHT	1088	// 560 / 720  / 1088 / 2160
-#endif
 #endif
 
 // DECODER on VPU
 #define NUM_OF_MAIN_INSTANCE 		(2)
 #define NUM_OF_SUB_INSTANCE  		(0)
 
-#if defined(CONFIG_LCD_HDMI1920X720)
+#if defined(HDMI_1920_720_12_3) && !defined(HDMI_960_1280)
 #define INST_1ST_USE				(1)
 #define INST_1ST_IS_HEVC_TYPE		(0)		// please check "CONFIG_SUPPORT_TCC_HEVC" Feature in order to enable HEVC
 #define INST_1ST_VIDEO_WIDTH		(1920)	// HEVC: 32x alignment, Other: 16x alignment

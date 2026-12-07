@@ -124,7 +124,6 @@ OBJS += \
 OBJS += \
 	$(LOCAL_DIR)/fwdn_drv_v7.o \
 	$(LOCAL_DIR)/fwdn_main.Ao \
-	$(LOCAL_DIR)/fwdn_nand.o \
 	$(LOCAL_DIR)/disk.o \
 	$(LOCAL_DIR)/fwdn_protocol_v7.o
 
@@ -176,6 +175,7 @@ endif
 endif
 
 ifneq ($(EMMC_BOOT),1)
+OBJS += $(LOCAL_DIR)/fwdn_nand.o
 include ../../../hardware/telechips/nand_v8/Makefile
 else
 OBJS += $(LOCAL_DIR)/nand_drv_dummy.o

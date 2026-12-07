@@ -6,5 +6,6 @@ COMPILER := gcc
 SRCS     := $(SRC_DIR)/main.c $(SRC_DIR)/write_crc.c
 
 $(BUILDDIR)/tcc_crc: $(SRCS) $(SRC_DIR)/write_crc.h $(SRC_DIR)/jatom.h
+	@$(MKDIR)
 	$(NOECHO)$(COMPILER) -o $@ $(SRCS)
 

@@ -296,7 +296,7 @@ ifeq ($(FEATURE_GENESIS), true)
 	DEFINES += FEATURE_GENESIS
 else ifeq ($(PRODUCT_BRAND), hyundai)
 	DEFINES += PRODUCT_BRAND_HYUNDAI
-else ifeq($(PRODUCT_BRAND), kia)
+else ifeq ($(PRODUCT_BRAND), kia)
 	DEFINES += PRODUCT_BRAND_KIA
 endif
 
@@ -327,11 +327,6 @@ TCC_SUPPORT_SPLASH_JPEG := 1
 
 ifeq ($(TCC_SUPPORT_SPLASH_JPEG), 1)
   DEFINES += TCC_SUPPORT_SPLASH_JPEG
-endif
-
-# Support Wide Platform
-ifeq ($(INCLUDE_LCD_HDMI_1920x720_12_3), true)
-	DEFINES += CONFIG_LCD_HDMI1280X720
 endif
 
 # Support Video Decoding PMAP

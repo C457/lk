@@ -430,12 +430,16 @@ pFWDN_DEVICE_INFORMATION FWDN_DRV_GetDeviceInfo(void)
 #if defined (NKUSE)
 	memset(&FWDN_DeviceInformation,0,sizeof(FWDN_DeviceInformation));
 #else
-	unsigned int i, nDisk=0, iSize=0;
+	unsigned int i, nDisk=0;
+#ifndef _EMMC_BOOT
+	unsigned int iSize;
+#endif
 
 	memset(&FWDN_DeviceInformation,0,sizeof(FWDN_DeviceInformation));
 
 	switch(gFWDN_FirmwareStorage)
 	{
+#ifndef _EMMC_BOOT
 		case FWDN_DISK_NAND:
 			iSize = FwdnGetNandSerial(FWDN_DeviceInformation.DevSerialNumber,sizeof(FWDN_DeviceInformation.DevSerialNumber));
 			if(iSize == 32)
@@ -443,6 +447,7 @@ pFWDN_DEVICE_INFORMATION FWDN_DRV_GetDeviceInfo(void)
 			else
 				FWDN_DeviceInformation.DevSerialNumberType = SN_NOT_EXIST;
 			break;
+#endif
 #ifdef _EMMC_BOOT
 		case FWDN_DISK_TRIFLASH:
 			fwdn_mmc_get_serial_num();
@@ -544,9 +549,11 @@ int	FWDN_DRV_SerialNumberWrite(unsigned char *serial, unsigned int overwrite)
 	int	res	= -1;
 
 	switch (gFWDN_FirmwareStorage) {
+#ifndef _EMMC_BOOT
 		case FWDN_DISK_NAND:
 			res = FwdnSetNandSerial( serial, overwrite);
 			break;
+#endif
 #ifdef _EMMC_BOOT
 		case FWDN_DISK_TRIFLASH:
 			res = FwdnSetBootSDSerial( serial, overwrite);
@@ -583,6 +590,7 @@ int FWDN_DRV_FirmwareWrite(unsigned int fwSize, FXN_FWDN_DRV_FirmwareWrite_ReadF
 
 	switch (gFWDN_FirmwareStorage)
 	{
+#ifndef _EMMC_BOOT
 		case FWDN_DISK_NAND:
 		{
 			unsigned char *pucRomBuffer = (unsigned char*)FWUG_GetTempBuffer(fwSize);
@@ -598,6 +606,7 @@ int FWDN_DRV_FirmwareWrite(unsigned int fwSize, FXN_FWDN_DRV_FirmwareWrite_ReadF
 			return 	FwdnWriteNandFirmware(pucRomBuffer,fwSize);
 #endif
 		}
+#endif
 #ifdef _EMMC_BOOT
 		case FWDN_DISK_TRIFLASH:
 #if defined(TCC_NSK_ENABLE)

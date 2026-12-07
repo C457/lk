@@ -42,4 +42,5 @@ DEFINE_SE += -DCONFIG_ARM_TRUSTZONE
 endif
 
 $(BUILDDIR)/tcsb_mkblimg: $(SECURE_SRC)
+	@$(MKDIR)
 	$(COMPILER) -Iplatform/$(PLATFORM)/include -o $(BUILDDIR)/tcsb_mkblimg $(SECURE_SRC) $(DEFINE_SE)

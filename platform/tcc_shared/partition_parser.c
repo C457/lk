@@ -44,7 +44,7 @@ extern struct guid_partition dual_boot_partitions[];
 static char *ext4_partitions[] = {"system" , "data", "cache", "telesecurity", "telesecurity_backup", "qb_data", "upgrade", "vr1", "vr2", "oem_data", "log", "navi", "navi2"};
 static char *raw_partitions[] = {"boot","recovery", "splash" , "kpanic", "misc", "settings", "dtb", "snapshot", "recovery_mirror", "splash_mirror", "boot_mirror",  "reserved"};
 #elif defined(PIO_WIDE_4GB_PARTITION)
-static char *ext4_partitions[] = {"system" , "data", "cache", "qb_data", "upgrade","oem_data" "log"};
+static char *ext4_partitions[] = {"system" , "data", "cache", "qb_data", "upgrade", "oem_data", "log"};
 static char *raw_partitions[] = {"boot","recovery", "splash" , "kpanic", "misc", "settings", "dtb", "snapshot" };
 #elif defined(PIO_WIDE_128GB_PARTITION)
 static char *ext4_partitions[] = {"system" , "data", "cache", "telesecurity", "telesecurity_backup", "qb_data", "upgrade", "vr1", "vr2", "oem_data", "log", "navi", "navi2"};

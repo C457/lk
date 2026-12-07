@@ -29,9 +29,7 @@ endif
 
 DEBUG ?= 0
 
-ifndef $(BOOTLOADER_OUT)
-BOOTLOADER_OUT := .
-endif
+BOOTLOADER_OUT ?= .
 
 LK_TOP_DIR:= .
 BUILDDIR := $(BOOTLOADER_OUT)/build-$(PROJECT)
@@ -43,13 +41,6 @@ CONFIGHEADER := $(BUILDDIR)/config.h
 INCLUDES := -I$(BUILDDIR) -Iinclude
 CFLAGS := -O2 -g -fno-short-enums -fno-builtin -finline -W -Wall -Wno-multichar -Wno-unused-parameter -Wno-type-limits -Wno-unused-but-set-variable -Wno-unused-function -include $(CONFIGHEADER)
 CFLAGS += -DBOARD=\"$(PROJECT)\"
-
-#buffalo+
-ifdef INCLUDE_LCD_HDMI_1920x720_12_3
-CFLAGS += -D__uboot_file_path__=\"u-boot/u-boot_1920x720.rom\"
-else
-CFLAGS += -D__uboot_file_path__=\"u-boot/u-boot_1280x720.rom\"
-endif
 
 #CFLAGS += -Werror
 ifeq ($(EMMC_BOOT),1)
@@ -115,6 +106,14 @@ include snapshot/target/rules.mk
 include target/$(TARGET)/rules.mk
 include tools/makefile
 include platform/$(PLATFORM)/rules.mk
+
+ifeq ($(INCLUDE_LCD_HDMI_1920x720_12_3),true)
+UBOOT_ROM := u-boot/u-boot_1920x720.rom
+else
+UBOOT_ROM := u-boot/u-boot_1280x720.rom
+endif
+CFLAGS += -D__uboot_file_path__=\"$(UBOOT_ROM)\"
+
 include arch/$(ARCH)/rules.mk
 include platform/rules.mk
 include target/rules.mk
